@@ -1,0 +1,344 @@
+S7 PLC SIMULATION - DEMO COMMANDS, EXPLANATION AND TESTED POINTS
+
+This file contains the commands and details required for a demo to
+mentors for the Siemens S7 PLC simulation.
+
+PROJECT LOCATION
+
+~/IT-OT_Sim/s7
+
+Structure:
+
+s7/ ├── python/ ├── configs/ ├── logs/ ├── Report_S7/ └── venv/
+
+STEP 1: ACTIVATE THE VIRTUAL ENVIRONMENT
+
+cd ~/IT-OT_Sim/s7 source venv/bin/activate python –version
+
+Expected: Python 3.14.4
+
+Explanation: The virtual environment keeps the Python packages required
+by this S7 project separate from the system Python installation.
+
+STEP 2: START THE VIRTUAL SIEMENS S7 PLC
+
+cd ~/IT-OT_Sim/s7 source venv/bin/activate python
+python/virtual_s7_plc.py
+
+Expected:
+
+=================================== VIRTUAL SIEMENS S7 PLC
+=================================== PLC IP : 127.0.0.1 S7 Port : 1102
+Data Block : DB1 ———————————– DB1: DBB0-3 = Temperature DBB4-7 =
+Humidity DBB8-11 = Status ===================================
+
+Keep this terminal running.
+
+To stop: Ctrl + C
+
+STEP 3: CHECK THAT THE S7 SERVER IS LISTENING
+
+Open another terminal:
+
+ss -ltnp | grep 1102
+
+This confirms that the virtual PLC is listening on TCP port 1102.
+
+STEP 4: TEST TCP CONNECTIVITY
+
+nc -vz 127.0.0.1 1102
+
+Expected:
+
+Connection to 127.0.0.1 1102 port [tcp/*] succeeded!
+
+This confirms that the TCP port is reachable.
+
+Important: TCP connectivity alone does not prove that S7 communication
+is working. The complete test is successful when Node-RED connects to
+the S7 endpoint and reads DB1 values.
+
+STEP 5: START NODE-RED
+
+node-red-start
+
+Open:
+
+http://localhost:1880
+
+Log in if authentication is enabled.
+
+STEP 6: CONFIGURE THE NODE-RED S7 ENDPOINT
+
+Endpoint name: Virtual S7 PLC
+
+Transport: Ethernet (ISO-on-TCP)
+
+Address: 127.0.0.1
+
+Port: 1102
+
+Mode: Rack/Slot
+
+Rack: 0
+
+Slot: 2
+
+Cycle time: 1000 ms
+
+Timeout: 3000 ms
+
+STEP 7: CONFIGURE S7 VARIABLES
+
+Add these variables:
+
+Name: temperature Address: DB1,REAL0
+
+Name: humidity Address: DB1,REAL4
+
+Name: status Address: DB1,DINT8
+
+Explanation:
+
+DB1 = Data Block 1.
+
+REAL0 = 32-bit floating-point value starting at byte 0.
+
+REAL4 = 32-bit floating-point value starting at byte 4.
+
+DINT8 = 32-bit signed integer starting at byte 8.
+
+STEP 8: CONFIGURE THE S7 IN NODE
+
+PLC: Virtual S7 PLC
+
+Mode: All variables
+
+Enable: Emit only when value changes (diff)
+
+Click Done and Deploy.
+
+STEP 9: ADD DEBUG
+
+Connect:
+
+[S7 In] —–> [Debug]
+
+Set Debug output to:
+
+msg.payload
+
+Deploy.
+
+Expected:
+
+{ “temperature”: 30.5, “humidity”: 62, “status”: 1 }
+
+IMPORTANT TESTED POINTS
+
+1.  Python snap7 version
+
+The working project uses:
+
+python-snap7==2.1.0
+
+A newer version was tested first. Node-RED could reach the TCP server,
+but the S7/TPDU handshake failed with:
+
+Error: Not enough bytes for TPDU variable part item, ptr [13], start
+[4], length [10]
+
+The project was therefore tested with python-snap7 2.1.0, which worked
+with the Node-RED S7 client.
+
+Check version:
+
+pip show python-snap7
+
+2.  Correct snap7 import
+
+Initial import:
+
+from snap7.types import Areas
+
+caused:
+
+ModuleNotFoundError: No module named ‘snap7.types’
+
+Working import:
+
+from snap7.type import SrvArea
+
+3.  DB registration
+
+With python-snap7 2.1.0, register_area requires a ctypes buffer.
+
+Working method:
+
+from ctypes import c_char
+
+db1_data = bytearray(12) db1 = (c_char * 12).from_buffer(db1_data)
+
+server.register_area(SrvArea.DB, 1, db1)
+
+4.  S7 port issue
+
+The normal/default S7 communication port is TCP 102.
+
+The first attempt to start the server on port 102 failed with:
+
+PermissionError: [Errno 13] Permission denied
+
+Reason: Linux restricts normal users from binding to ports below 1024.
+
+Therefore this simulation uses:
+
+TCP 1102
+
+Correct startup:
+
+server.start(tcp_port=1102)
+
+Do NOT write:
+
+server.start(tcp.port=1102)
+
+The correct keyword is tcp_port.
+
+5.  Why port 1102 is used
+
+Port 1102 is used to avoid the Linux privileged-port restriction.
+
+Node-RED is configured to use the same port.
+
+The communication stack is:
+
+S7 communication | ISO-on-TCP / RFC1006 | TCP | IP | Ethernet
+
+6.  Virtual PLC generates the values directly
+
+There is NO separate virtual sensor.
+
+The virtual PLC itself generates:
+
+Temperature = 30.5 °C Humidity = 62.0 % Status = 1
+
+These values are written directly into DB1.
+
+7.  DB1 memory layout
+
+DB1 = 12 bytes
+
+DBB0-DBB3: Temperature 32-bit REAL
+
+DBB4-DBB7: Humidity 32-bit REAL
+
+DBB8-DBB11: Status 32-bit DINT
+
+8.  Data encoding
+
+Temperature and humidity use:
+
+struct.pack(“>f”, value)
+
+Meaning: > = big-endian f = 32-bit floating-point value
+
+Status uses:
+
+struct.pack(“>i”, value)
+
+Meaning: > = big-endian i = 32-bit signed integer
+
+9.  Node-RED is the S7 client
+
+Virtual S7 PLC = server
+
+Node-RED = client
+
+The PLC stores values in DB1 and Node-RED reads those values using S7
+communication.
+
+10. S7 communication and PROFINET
+
+S7 communication and PROFINET are related but are not the same thing.
+
+PROFINET is an industrial Ethernet communication technology.
+
+S7 communication is a Siemens PLC communication service.
+
+In this simulation, Node-RED communicates with the virtual S7 server
+using Ethernet (ISO-on-TCP).
+
+11. Rack and Slot
+
+Current Node-RED settings:
+
+Rack = 0 Slot = 2
+
+These settings were tested with the virtual PLC.
+
+12. S7 versus TCP
+
+TCP provides reliable transport.
+
+S7 provides Siemens-specific PLC communication.
+
+ISO-on-TCP / RFC1006 carries ISO transport functionality over TCP/IP.
+
+Therefore, TCP and S7 are not the same thing.
+
+FINAL DEMO EXPLANATION
+
+“I implemented a Siemens S7 PLC simulation using Python and connected it
+to Node-RED as the S7 client.
+
+The virtual PLC generates temperature, humidity, and status values and
+stores them in Data Block DB1.
+
+Temperature is stored at DBB0, humidity at DBB4, and status at DBB8.
+
+Node-RED connects to the virtual PLC using Ethernet (ISO-on-TCP) and
+reads these variables from DB1.
+
+I separately tested the TCP connection using netcat and verified that
+the S7 endpoint becomes online in Node-RED.
+
+The simulation uses TCP port 1102 instead of the standard port 102
+because port 102 is a privileged port on Linux.
+
+There is no separate virtual sensor. The PLC itself generates the
+process values, so the architecture is Virtual PLC to Node-RED.”
+
+QUICK DEMO COMMANDS
+
+1.  cd ~/IT-OT_Sim/s7
+2.  source venv/bin/activate
+3.  python python/virtual_s7_plc.py
+
+In another terminal:
+
+4.  ss -ltnp | grep 1102
+5.  nc -vz 127.0.0.1 1102
+6.  node-red-start
+
+Stop PLC:
+
+Ctrl + C
+
+IMPORTANT REMINDERS
+
+-   Start the Python virtual PLC before testing Node-RED.
+-   Keep the PLC terminal running.
+-   If Node-RED shows offline, first check whether the Python PLC is
+    still running.
+-   Check TCP port 1102 using ss or nc.
+-   Make sure Node-RED uses 127.0.0.1 and port 1102.
+-   Make sure DB variable addresses match the Python DB layout.
+-   If Emit only when value changes is enabled, Node-RED may display the
+    message only once while values remain constant. This is normal.
+-   Ctrl + C stops the Python virtual PLC process.
+
+FINAL ARCHITECTURE
+
+Virtual Siemens S7 PLC | | S7 communication | ISO-on-TCP | TCP/IP v
+Node-RED S7 Client | v Debug / Dashboard / IT Application

@@ -1,0 +1,383 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx,float,booktabs,longtable,hyperref,xcolor,listings,tikz,fancyhdr,enumitem,titlesec,caption,parskip}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,pdftitle={Internship Work - IT/OT Modbus TCP Simulation},pdfauthor={Siddhant Monde}}
+\pagestyle{fancy}\fancyhf{}\rhead{Internship Work}\lhead{IT/OT Modbus TCP Simulation}\cfoot{\thepage}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,columns=fullflexible,keepspaces=true,showstringspaces=false}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+{\Huge\bfseries INTERNSHIP WORK\par}
+\vspace{1cm}
+{\LARGE\bfseries IT/OT NETWORK SIMULATION USING MODBUS TCP\par}
+\vspace{0.7cm}
+{\Large\bfseries Node-RED Master--OT-01/OT-02 Slave Architecture\par}
+\vspace{1.5cm}
+\begin{tikzpicture}[node distance=1.1cm and 1.5cm]
+\node[draw,rounded corners,minimum width=4cm,minimum height=1.1cm,align=center] (n) {\textbf{Node-RED}\\Modbus TCP Master / Client};
+\node[draw,rounded corners,minimum width=3.3cm,minimum height=1.1cm,align=center,below left=of n] (a) {\textbf{OT-01}\\Slave / Server\\10.20.1.2:5020};
+\node[draw,rounded corners,minimum width=3.3cm,minimum height=1.1cm,align=center,below right=of n] (b) {\textbf{OT-02}\\Slave / Server\\10.20.2.2:5020};
+\draw[-{Latex[length=3mm]},thick] (n)--(a) node[midway,above left,font=\scriptsize]{FC03 Read};
+\draw[-{Latex[length=3mm]},thick] (n)--(b) node[midway,above right,align=center,font=\scriptsize]{FC03 Read\\FC06 Write};
+\end{tikzpicture}
+\vfill
+{\large\textbf{Prepared by: Siddhant Monde}\par}
+\vspace{0.2cm}
+{\large B.E. Electronics \& Telecommunication Engineering\par}
+{\large St. Francis Institute of Technology, Mumbai\par}
+\vspace{0.5cm}
+{\large \today\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+\chapter*{Abstract}\addcontentsline{toc}{chapter}{Abstract}
+This report documents the practical work carried out to build and test a small Industrial Technology (OT) and Information Technology (IT) simulation using Modbus TCP, Python, PyModbus, Node-RED, and Linux network namespaces.
+
+Two simulated OT devices were created as Modbus TCP servers. OT-01 was assigned 10.20.1.2 and OT-02 was assigned 10.20.2.2; both use TCP port 5020. Node-RED runs on the Ubuntu host and acts as the Modbus master/client.
+
+The work progressed from understanding Modbus Client/Server communication, through creating isolated OT network namespaces, validating IP connectivity, creating Python-based Modbus servers, connecting Node-RED, reading holding registers using FC03, and finally writing a setpoint to OT-02 using FC06. Independent readback confirmed that the value written from Node-RED reached OT-02.
+
+\tableofcontents\clearpage\pagenumbering{arabic}
+
+\chapter{Objective and Overall Approach}
+\section{Objective}
+The objective was to understand and demonstrate a basic IT/OT communication architecture using Modbus TCP without requiring physical PLCs or industrial devices.
+
+\begin{enumerate}
+\item Understand Modbus TCP and the Client/Server (Master/Slave) model.
+\item Create two independent simulated OT devices.
+\item Give each OT device its own virtual IP network.
+\item Run a Python Modbus TCP server for each OT device.
+\item Use Node-RED as the Modbus master/client.
+\item Read holding registers from OT-01 and OT-02 using FC03.
+\item Write a holding-register value to OT-02 using FC06.
+\item Verify the written value independently from the terminal.
+\end{enumerate}
+
+\section{Final Architecture}
+\begin{figure}[H]\centering
+\begin{tikzpicture}[device/.style={draw,rounded corners,minimum width=4cm,minimum height=1.25cm,align=center,thick},arr/.style={-{Latex[length=3mm]},thick}]
+\node[device] (h) {\textbf{Ubuntu Host}\\Node-RED\\Modbus Master / Client};
+\node[device,below left=2cm and 1.7cm of h] (o1) {\textbf{OT-01}\\Modbus Slave / Server\\IP: 10.20.1.2\\TCP: 5020};
+\node[device,below right=2cm and 1.7cm of h] (o2) {\textbf{OT-02}\\Modbus Slave / Server\\IP: 10.20.2.2\\TCP: 5020};
+\draw[arr](h)--(o1) node[midway,above left,align=center]{FC03\\Read};
+\draw[arr](h)--(o2) node[midway,above right,align=center]{FC03 Read\\FC06 Write};
+\end{tikzpicture}
+\caption{Final IT/OT Modbus TCP architecture}
+\end{figure}
+
+\section{Network Addressing}
+\begin{table}[H]\centering
+\begin{tabular}{lll}\toprule
+Interface/Device & Address & Purpose\\\midrule
+Wi-Fi (\texttt{wlo1}) & 172.16.16.180/24 & Normal host network\\
+Host side OT-01 & 10.20.1.1/30 & Host-to-OT-01 link\\
+OT-01 & 10.20.1.2/30 & Simulated OT device\\
+Host side OT-02 & 10.20.2.1/30 & Host-to-OT-02 link\\
+OT-02 & 10.20.2.2/30 & Simulated OT device\\\bottomrule
+\end{tabular}\caption{Network addressing used}
+\end{table}
+
+\chapter{Modbus Concepts Used}
+\section{Master/Slave and Client/Server}
+Node-RED is the Modbus Master/Client. OT-01 and OT-02 are Modbus Slaves/Servers. The client initiates requests and the server responds. Modern documentation commonly uses Client/Server terminology.
+
+\section{Modbus TCP}
+Modbus is the application protocol; TCP provides transport; IP provides addressing; the virtual Ethernet/veth interfaces provide the link between the host and the namespaces.
+
+\section{Function Codes}
+\begin{table}[H]\centering
+\begin{tabular}{cl}\toprule
+FC01 & Read Coils\\
+FC02 & Read Discrete Inputs\\
+FC03 & Read Holding Registers\\
+FC04 & Read Input Registers\\
+FC05 & Write Single Coil\\
+FC06 & Write Single Holding Register\\
+FC15 & Write Multiple Coils\\
+FC16 & Write Multiple Holding Registers\\\bottomrule
+\end{tabular}\caption{Relevant Modbus function codes}
+\end{table}
+FC03 was used for reading and FC06 for writing one holding register.
+
+\section{OT-02 Register Map}
+\begin{table}[H]\centering
+\begin{tabular}{cccc}\toprule
+Register & Value & Meaning & Scaling\\\midrule
+0 & 300 & Temperature & value/10 = 30.0$^\circ$C\\
+1 & 1 & Status & example active status\\
+2 & 250 then 300 & Setpoint & value/10 = 25.0 then 30.0$^\circ$C\\\bottomrule
+\end{tabular}\caption{OT-02 holding registers}
+\end{table}
+
+\chapter{Linux Network Namespace Setup}
+\section{Why Namespaces Were Used}
+Linux network namespaces allowed OT-01 and OT-02 to behave as separate networked devices on one laptop. Each namespace has its own network stack and virtual Ethernet interface.
+
+\section{OT-01}
+\begin{lstlisting}[language=bash]
+sudo ip netns add ot1
+sudo ip link add veth-ot1-host type veth peer name veth-ot1
+sudo ip link set veth-ot1 netns ot1
+sudo ip addr add 10.20.1.1/30 dev veth-ot1-host
+sudo ip link set veth-ot1-host up
+sudo ip netns exec ot1 ip addr add 10.20.1.2/30 dev veth-ot1
+sudo ip netns exec ot1 ip link set veth-ot1 up
+sudo ip netns exec ot1 ip link set lo up
+\end{lstlisting}
+
+\section{OT-02}
+\begin{lstlisting}[language=bash]
+sudo ip netns add ot2
+sudo ip link add veth-ot2-host type veth peer name veth-ot2
+sudo ip link set veth-ot2 netns ot2
+sudo ip addr add 10.20.2.1/30 dev veth-ot2-host
+sudo ip link set veth-ot2-host up
+sudo ip netns exec ot2 ip addr add 10.20.2.2/30 dev veth-ot2
+sudo ip netns exec ot2 ip link set veth-ot2 up
+sudo ip netns exec ot2 ip link set lo up
+\end{lstlisting}
+
+\section{Connectivity Tests}
+\begin{lstlisting}[language=bash]
+ip netns list
+ip addr
+sudo ip netns exec ot1 ip addr
+sudo ip netns exec ot2 ip addr
+ping 10.20.1.2
+ping 10.20.2.2
+sudo ip netns exec ot1 ping 10.20.1.1
+sudo ip netns exec ot2 ping 10.20.2.1
+\end{lstlisting}
+These tests were performed before Modbus troubleshooting so that network-layer problems could be separated from application-layer problems. Final tests showed 0\% packet loss in the tested directions.
+
+\chapter{Python Modbus OT Simulators}
+\section{Project Structure}
+\begin{lstlisting}
+~/it_ot_simulation/
+|-- modbus/
+|   |-- venv/
+|   |-- python/
+|   |   |-- ot01_server.py
+|   |   |-- ot02_server.py
+|   |-- configs/
+|   |-- logs/
+|-- mqtt/
+|-- opcua/
+|-- README.md
+\end{lstlisting}
+
+\section{Python Environment}
+Python 3.14.4 was retained. A project-specific virtual environment was used:
+\begin{lstlisting}[language=bash]
+cd ~/it_ot_simulation/modbus
+python3 -m venv venv
+source venv/bin/activate
+\end{lstlisting}
+The venv keeps PyModbus separate from the Ubuntu system Python environment.
+
+\section{PyModbus API Problems}
+The first implementation used older datastore examples. With PyModbus 3.15.0, older context access produced:
+\begin{lstlisting}
+TypeError: 'ModbusServerContext' object is not subscriptable
+\end{lstlisting}
+The solution was to use the newer \texttt{SimDevice} and \texttt{SimData} simulator API.
+
+Another error occurred when \texttt{simdata} was supplied in the wrong form. It was corrected to a list containing \texttt{SimData}.
+
+\section{OT-01}
+The working server used \texttt{SimDevice} with a holding-register block and listened on 10.20.1.2:5020.
+
+\section{OT-02}
+OT-02 was later expanded to:
+\begin{lstlisting}[language=Python]
+SimData(
+    0,
+    values=[300, 1, 250],
+    datatype=DataType.REGISTERS,
+),
+\end{lstlisting}
+Thus Register 2 could be used as a writable setpoint.
+
+\chapter{Node-RED Integration}
+\section{Node-RED}
+Node-RED was started with:
+\begin{lstlisting}[language=bash]
+node-red
+\end{lstlisting}
+and the editor was opened at \texttt{http://127.0.0.1:1880}. The \texttt{node-red-contrib-modbus} package was used.
+
+\section{OT-01 and OT-02 Read Nodes}
+Both Modbus Read nodes used Unit-ID 1, FC03, Address 0, Quantity 2, and 2-second polling. OT-01 used 10.20.1.2:5020 and OT-02 used 10.20.2.2:5020. Both became active and successfully returned register data.
+
+\section{OT-02 Write Operation}
+A Modbus-Write node named \texttt{OT-2 Setpoint} was configured:
+\begin{table}[H]\centering
+\begin{tabular}{ll}\toprule
+Unit-ID & 1\\
+Function & FC6: Preset Single Register\\
+Address & 2\\
+Server & 10.20.2.2:5020\\
+Payload & 300\\\bottomrule
+\end{tabular}\caption{FC06 write configuration}
+\end{table}
+
+The Node-RED flow was:
+\begin{figure}[H]\centering
+\begin{tikzpicture}[n/.style={draw,rounded corners,minimum width=3.5cm,minimum height=1cm,align=center,thick},a/.style={-{Latex[length=3mm]},thick}]
+\node[n](i){Inject\\Payload = 300};
+\node[n,right=2cm of i](w){OT-02 Setpoint\\FC06, Address 2};
+\node[n,right=2cm of w](r){OT-02\\Register 2};
+\draw[a](i)--(w);\draw[a](w)--(r);
+\end{tikzpicture}
+\caption{Node-RED write path}
+\end{figure}
+
+\section{Successful Verification}
+The independent PyModbus readback returned:
+\begin{lstlisting}
+[300, 1, 300]
+\end{lstlisting}
+Register 2 therefore changed from 250 to 300, proving successful two-way Modbus communication.
+
+\chapter{Problems Encountered and How They Were Resolved}
+\begin{longtable}{p{0.27\textwidth}p{0.32\textwidth}p{0.32\textwidth}}\toprule
+Problem & Observation/Cause & Resolution\\\midrule
+System pip issue & Ubuntu environment can restrict direct system pip installation. & Used project-specific venv.\\
+Old PyModbus datastore code & Context indexing failed under PyModbus 3.15. & Switched to SimDevice/SimData.\\
+simdata type error & Initial simulator data argument had the wrong form. & Used a list containing SimData.\\
+Connection refused on port 5020 & Server was stopped during a port test. & Recognized expected result and restarted server.\\
+ModuleNotFoundError & PyModbus test was run outside venv. & Activated venv before running the test.\\
+Initial Modbus write appeared unchanged & Readback remained [300,1,250]. & Verified FC06, Address 2, Unit-ID 1, correct server, wiring and Inject; after deploy/trigger, readback became [300,1,300].\\\bottomrule
+\end{longtable}
+
+\chapter{Command Sequence and Meaning}
+\section{Environment}
+\begin{lstlisting}[language=bash]
+cd ~/it_ot_simulation/modbus
+source venv/bin/activate
+python --version
+pip show pymodbus
+\end{lstlisting}
+These commands enter the project, activate the isolated environment, and verify Python/PyModbus.
+
+\section{Syntax Checks}
+\begin{lstlisting}[language=bash]
+python -m py_compile python/ot01_server.py
+python -m py_compile python/ot02_server.py
+\end{lstlisting}
+No output indicates that Python syntax compilation succeeded.
+
+\section{Namespace Inspection}
+\begin{lstlisting}[language=bash]
+ip netns list
+ip addr
+sudo ip netns exec ot1 ip addr
+sudo ip netns exec ot2 ip addr
+\end{lstlisting}
+These commands show namespaces, interfaces and addresses.
+
+\section{TCP Port Test}
+\begin{lstlisting}[language=bash]
+nc -zv 10.20.2.2 5020
+\end{lstlisting}
+This checks whether TCP port 5020 is reachable and listening.
+
+\section{Starting Servers}
+\begin{lstlisting}[language=bash]
+python python/ot01_server.py
+python python/ot02_server.py
+\end{lstlisting}
+These start the two simulated OT Modbus TCP servers.
+
+\section{Direct Register Verification}
+\begin{lstlisting}[language=bash]
+python -c "from pymodbus.client import ModbusTcpClient; c=ModbusTcpClient('10.20.2.2',port=5020); c.connect(); r=c.read_holding_registers(address=0,count=3,device_id=1); print(r.registers if not r.isError() else r); c.close()"
+\end{lstlisting}
+This independently connects to OT-02, reads registers 0--2, prints them, and closes the connection.
+
+\chapter{Steps Performed and Why}
+\begin{enumerate}
+\item \textbf{Understand Modbus roles:} identified Node-RED as Master/Client and OT-01/OT-02 as Slave/Server so request/response behavior was clear.
+\item \textbf{Create namespaces:} simulated two separate OT devices on one laptop.
+\item \textbf{Assign IP addresses:} made each OT device individually addressable.
+\item \textbf{Test ping:} verified IP connectivity before troubleshooting Modbus.
+\item \textbf{Create Python servers:} provided realistic simulated OT endpoints and registers.
+\item \textbf{Test port 5020:} verified the TCP service was reachable.
+\item \textbf{Configure Node-RED:} created the IT-side monitoring path.
+\item \textbf{Read with FC03:} demonstrated OT telemetry flowing toward the IT side.
+\item \textbf{Add Register 2:} created a meaningful control/setpoint register.
+\item \textbf{Write with FC06:} demonstrated a command flowing from Node-RED toward OT-02.
+\item \textbf{Read back independently:} confirmed that the OT register really changed.
+\end{enumerate}
+
+\chapter{What Was Learned}
+\section{Networking}
+IP addresses belong to interfaces; one computer can have multiple interfaces and IP addresses; isolated networks can reuse private address ranges; veth pairs connect Linux networking contexts; namespaces isolate network stacks; TCP ports identify services; ping tests IP reachability while nc tests TCP service reachability.
+
+\section{Modbus}
+Modbus is a communication protocol, not an IP address. Modbus TCP uses TCP/IP. The Client initiates requests and the Server responds. Unit-ID is a Modbus logical identifier and is different from an IP address. FC03 reads holding registers and FC06 writes a single holding register.
+
+\section{IT/OT}
+The simulation demonstrated two directions:
+\[
+\text{OT telemetry}\rightarrow\text{Node-RED}\rightarrow\text{IT}
+\]
+and
+\[
+\text{IT setpoint/command}\rightarrow\text{Node-RED}\rightarrow\text{OT}
+\]
+
+\section{Software and Debugging}
+The work reinforced Python virtual environments, version-dependent APIs, package inspection, syntax checking, network-layer troubleshooting, and Node-RED visual debugging.
+
+\chapter{Further Work}
+The current setup is a foundation for MQTT, OPC UA, SCADA-style dashboards, alarm handling, logging, gateways, firewall/network-segmentation experiments, and a simulated process where the OT temperature responds gradually to the setpoint.
+
+A useful next architecture is:
+\[
+\text{OT Modbus}\rightarrow\text{Node-RED}\rightarrow\text{MQTT}\rightarrow\text{IT application/dashboard}
+\]
+
+\chapter{Figures and Evidence}
+For a final internship submission, include the available screenshots as evidence:
+\begin{enumerate}
+\item Node-RED flow showing OT-01 and OT-02 read nodes.
+\item Node-RED flow showing the OT-02 Setpoint Inject and Modbus-Write node.
+\item OT-02 Modbus-Write configuration showing FC6, Address 2, Unit-ID 1 and 10.20.2.2:5020.
+\item Terminal readback showing \texttt{[300,1,300]}.
+\item Python server startup output.
+\item Namespace/interface and ping validation.
+\end{enumerate}
+
+The architecture and write-path diagrams in this report are generated directly with TikZ and therefore do not require external image files.
+
+\chapter{Conclusion}
+A complete small-scale IT/OT Modbus TCP simulation was developed on one Ubuntu laptop. Two isolated simulated OT devices were created using Linux network namespaces and Python Modbus TCP servers. Node-RED acted as the Modbus Master/Client.
+
+The system successfully demonstrated FC03 reading and FC06 writing. The final independent result, \texttt{[300,1,300]}, confirmed that Node-RED successfully changed OT-02 Register 2 from 250 to 300.
+
+The most important outcome was understanding the complete communication chain:
+\[
+\text{Modbus application}\rightarrow\text{TCP}\rightarrow\text{IP}\rightarrow\text{virtual Ethernet}\rightarrow\text{OT device}
+\]
+and the reverse direction for OT telemetry.
+
+\appendix
+\chapter{Quick Reference}
+\begin{table}[H]\centering
+\begin{tabular}{lllll}\toprule
+Device & Role & IP & Port & Use\\\midrule
+Node-RED & Master/Client & Host & -- & Read/write\\
+OT-01 & Slave/Server & 10.20.1.2 & 5020 & Telemetry\\
+OT-02 & Slave/Server & 10.20.2.2 & 5020 & Telemetry + setpoint\\\bottomrule
+\end{tabular}\caption{Final device summary}
+\end{table}
+\textbf{Project location:} \texttt{\textasciitilde/it\_ot\_simulation/}
+
+\end{document}

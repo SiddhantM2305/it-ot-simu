@@ -1,0 +1,45 @@
+	This file contain the cmds and detail that you require for a demo to mentors for MQTT protocol.
+
+Step 1: turn on the mosquito brocker 
+
+sudo systemctl start mosquitto 
+sudo systemctl status mosquitto
+
+Step 2: Turn on the OT-1
+
+cd ~/IT-OT_Sim/mqtt
+source venv/bin/activate
+python python/ot01_mqtt.py
+
+Step 3: Turn on Node Red
+
+mode-red-start
+
+In node red 
+“The first subscriber listens only to temperature. The second uses the # wildcard and receives multiple topics.”
+
+Explanantion 
+
+“I implemented an MQTT-based OT simulation using Mosquitto as the broker,
+ a Python-based OT-01 device, and Node-RED as the application-side MQTT client. 
+OT-01 publishes simulated temperature and humidity values to separate MQTT topics.
+ Node-RED subscribes to these topics and displays the received data.
+
+I also demonstrated the MQTT multi-level wildcard #, where subscribing to 
+factory/ot01/# allows a client to receive multiple topics under the OT-01 hierarchy.
+
+For bidirectional communication, Node-RED publishes START and STOP commands to factory/ot01/command, 
+while OT-01 subscribes to this topic and changes its operating state accordingly.
+
+The important MQTT concept demonstrated here is that OT-01 and Node-RED are decoupled clients. 
+They don't communicate directly; Mosquitto acts as the broker and routes messages based on topics.”
+
+## Questions ## 
+
+why need of vertual enviornment.
+The package would typically be installed into the system or user Python environment.
+This can create dependency conflicts when different projects require different versions of the same package
+
+Our MQTT broker doesn't require a virtual environment. We used one because OT-01 is
+implemented in Python and needs the Paho MQTT library.
+
